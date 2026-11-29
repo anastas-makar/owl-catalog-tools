@@ -54,6 +54,7 @@ CATEGORY_DIRS = {
     "locations": "locations",
     "maps": "maps",
     "medals": "medals",
+    "merchants": "merchants",
     "plants": "plants",
     "pouches": "pouches",
     "quests": "quests",
@@ -178,6 +179,16 @@ GARDEN_ITEM_GARDEN_TYPES = {
 FURNITURE_TYPES = {
     "REFRIGERATOR",
     "OTHER",
+}
+
+MERCHANT_PRODUCT_TYPES = {
+    "BUILDINGS",
+    "MAPS",
+    "LOCATIONS",
+    "GARDEN_ITEMS",
+    "PLANTS",
+    "RECIPES",
+    "FURNITURE",
 }
 
 EFFECT_TYPES = {
@@ -1373,6 +1384,11 @@ def validate_catalog(
     # buildings, rooms, gardens и другие вложенные объекты.
     validate_all_image_references(
         catalog,
+        require_image_keys=require_image_keys,
+    )
+
+    validate_merchants(
+        catalog["merchants"],
         require_image_keys=require_image_keys,
     )
 
@@ -2642,6 +2658,76 @@ def validate_catalog(
             animal_source,
             "initialDisplayName",
             animal.get("initialDisplayName"),
+        )
+
+
+def validate_merchants(
+        merchants: list[dict[str, Any]],
+        require_image_keys: bool,
+) -> None:
+    """Validate localized merchant catalog entries and their shop policy."""
+    for merchant in merchants:
+        merchant_id = merchant["templateId"]
+        source = f"Merchant '{merchant_id}'"
+
+        require_non_blank_string(source, "name", merchant.get("name"))
+        require_non_blank_string(source, "description", merchant.get("description"))
+        require_non_blank_string(
+            source,
+            "previewDescription",
+            merchant.get("previewDescription"),
+        )
+
+        if require_image_keys and "imageKey" not in merchant:
+            raise CatalogValidationError(
+                f"{source}: merchant image is required for strict validation"
+            )
+
+        product_types = merchant.get("availableProductTypes")
+        if product_types is not None:
+            if not isinstance(product_types, list):
+                raise CatalogValidationError(
+                    f"{source}: availableProductTypes must be an array or null"
+                )
+            if not product_types:
+                raise CatalogValidationError(
+                    f"{source}: availableProductTypes must not be empty; "
+                    "omit it or set it to null to allow all product types"
+                )
+
+            seen_types: set[str] = set()
+            for index, product_type in enumerate(product_types):
+                product_type = require_non_blank_string(
+                    source,
+                    f"availableProductTypes[{index}]",
+                    product_type,
+                )
+                if product_type not in MERCHANT_PRODUCT_TYPES:
+                    raise CatalogValidationError(
+                        f"{source}: unknown available product type "
+                        f"'{product_type}' at index {index}"
+                    )
+                if product_type in seen_types:
+                    raise CatalogValidationError(
+                        f"{source}: duplicate available product type "
+                        f"'{product_type}'"
+                    )
+                seen_types.add(product_type)
+
+        price_policy = merchant.get("pricePolicy")
+        if not isinstance(price_policy, dict):
+            raise CatalogValidationError(
+                f"{source}: pricePolicy must be an object"
+            )
+        require_non_negative_integer(
+            f"{source} pricePolicy",
+            "firstPrice",
+            price_policy.get("firstPrice"),
+        )
+        require_non_negative_integer(
+            f"{source} pricePolicy",
+            "increasePerPurchase",
+            price_policy.get("increasePerPurchase"),
         )
 
 

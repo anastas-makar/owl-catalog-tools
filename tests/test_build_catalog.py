@@ -10,10 +10,12 @@ from owl_catalog_tools.build_catalog import (
     build_image_url,
     require_coordinate,
     require_complete_unique_location_assignment,
+    require_non_negative_integer,
     require_positive_integer,
     normalize_locale,
     validate_s3_images,
     validate_version_locale,
+    validate_merchants,
 )
 
 
@@ -67,6 +69,62 @@ class ImageHandler(BaseHTTPRequestHandler):
 
 
 class ValidationHelpersTest(unittest.TestCase):
+    @staticmethod
+    def merchant(**overrides: object) -> dict[str, object]:
+        merchant: dict[str, object] = {
+            "templateId": "wandering-herbalist",
+            "name": "Wandering Herbalist",
+            "description": "A shop description",
+            "previewDescription": "A wandering herbalist has arrived",
+            "pricePolicy": {
+                "firstPrice": 100,
+                "increasePerPurchase": 50,
+            },
+        }
+        merchant.update(overrides)
+        return merchant
+
+    def test_merchant_accepts_omitted_product_types_and_zero_prices(self) -> None:
+        validate_merchants([self.merchant()], require_image_keys=False)
+        validate_merchants(
+            [self.merchant(availableProductTypes=None)],
+            require_image_keys=False,
+        )
+        require_non_negative_integer("merchant", "firstPrice", 0)
+
+    def test_merchant_product_types_must_be_non_empty_and_known(self) -> None:
+        with self.assertRaisesRegex(CatalogValidationError, "must not be empty"):
+            validate_merchants(
+                [self.merchant(availableProductTypes=[])],
+                require_image_keys=False,
+            )
+        with self.assertRaisesRegex(CatalogValidationError, "unknown available product type"):
+            validate_merchants(
+                [self.merchant(availableProductTypes=["SUPPLIES"])],
+                require_image_keys=False,
+            )
+
+    def test_merchant_price_policy_requires_non_negative_integers(self) -> None:
+        with self.assertRaisesRegex(CatalogValidationError, "firstPrice"):
+            validate_merchants(
+                [self.merchant(pricePolicy={"firstPrice": -1, "increasePerPurchase": 50})],
+                require_image_keys=False,
+            )
+        with self.assertRaisesRegex(CatalogValidationError, "increasePerPurchase"):
+            validate_merchants(
+                [self.merchant(pricePolicy={"firstPrice": 100, "increasePerPurchase": True})],
+                require_image_keys=False,
+            )
+
+    def test_merchant_image_is_required_only_in_strict_validation(self) -> None:
+        validate_merchants([self.merchant()], require_image_keys=False)
+        with self.assertRaisesRegex(CatalogValidationError, "image is required"):
+            validate_merchants([self.merchant()], require_image_keys=True)
+        validate_merchants(
+            [self.merchant(imageKey="merchants/wandering-herbalist.webp")],
+            require_image_keys=True,
+        )
+
     def test_positive_integer_accepts_positive_value(self) -> None:
         self.assertEqual(
             require_positive_integer("test", "amount", 2),

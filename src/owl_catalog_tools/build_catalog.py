@@ -461,6 +461,9 @@ def require_complete_unique_location_assignment(
         candidates_by_slot: list[tuple[str, list[str]]],
 ) -> None:
     """Require a distinct location template for every RANDOM slot."""
+    if _has_complete_unique_location_assignment(candidates_by_slot):
+        return
+
     location_to_slot: dict[str, int] = {}
 
     def assign(
@@ -488,9 +491,6 @@ def require_complete_unique_location_assignment(
 
     matched_slot_indexes = set(location_to_slot.values())
 
-    if len(matched_slot_indexes) == len(candidates_by_slot):
-        return
-
     unmatched_slot_ids = [
         slot_id
         for index, (slot_id, _) in enumerate(candidates_by_slot)
@@ -504,6 +504,122 @@ def require_complete_unique_location_assignment(
         f"{len(candidates_by_slot)}, unmatched slots: "
         f"{unmatched_slot_ids}"
     )
+
+
+def _has_complete_unique_location_assignment(
+        candidates_by_slot: list[tuple[str, list[str]]],
+) -> bool:
+    """Return whether every slot can receive a distinct location."""
+    location_to_slot: dict[str, int] = {}
+
+    def assign(
+            slot_index: int,
+            visited_locations: set[str],
+    ) -> bool:
+        for location_id in candidates_by_slot[slot_index][1]:
+            if location_id in visited_locations:
+                continue
+
+            visited_locations.add(location_id)
+            previous_slot = location_to_slot.get(location_id)
+
+            if previous_slot is None or assign(
+                    previous_slot,
+                    visited_locations,
+            ):
+                location_to_slot[location_id] = slot_index
+                return True
+
+        return False
+
+    for slot_index in range(len(candidates_by_slot)):
+        assign(slot_index, set())
+
+    return len(set(location_to_slot.values())) == len(candidates_by_slot)
+
+
+def validate_unacquirable_location_map_reachability(
+        catalog: dict[str, list[dict[str, Any]]],
+) -> None:
+    """Require every location unavailable from acquisition sources to be
+    placeable on at least one map.
+
+    A RANDOM candidate counts only if pinning that location to the slot still
+    leaves a complete unique assignment for every other RANDOM slot.
+    """
+    maps = catalog["maps"]
+    locations = catalog["locations"]
+
+    for location in locations:
+        if location.get("allowedAcquisitionSources") != []:
+            continue
+
+        location_id = location["templateId"]
+
+        reachable = False
+        for map_item in maps:
+            slots = map_item.get("locationSlots") or []
+            fixed_ids = {
+                slot.get("fixedLocationTemplateId")
+                for slot in slots
+                if slot.get("mode") == "FIXED"
+            }
+            if location_id in fixed_ids:
+                reachable = True
+                break
+
+            random_candidates: list[tuple[str, list[str]]] = []
+            for slot in slots:
+                if slot.get("mode") != "RANDOM":
+                    continue
+                allowed_types = slot.get("allowedTypes")
+                required_tags = set(slot.get("requiredTags") or [])
+                candidates = [
+                    candidate["templateId"]
+                    for candidate in locations
+                    if (
+                        allowed_types is None
+                        or candidate.get("type") in allowed_types
+                    )
+                    and required_tags <= set(candidate.get("tags") or [])
+                    and candidate["templateId"] not in fixed_ids
+                ]
+                random_candidates.append((slot["slotId"], candidates))
+
+            for index, (_, candidates) in enumerate(random_candidates):
+                if location_id not in candidates:
+                    continue
+
+                pinned_candidates = [
+                    (slot_id, other_candidates)
+                    for other_index, (slot_id, other_candidates)
+                    in enumerate(random_candidates)
+                    if other_index != index
+                ]
+                pinned_candidates = [
+                    (
+                        slot_id,
+                        [
+                            candidate_id
+                            for candidate_id in other_candidates
+                            if candidate_id != location_id
+                        ],
+                    )
+                    for slot_id, other_candidates in pinned_candidates
+                ]
+
+                if _has_complete_unique_location_assignment(pinned_candidates):
+                    reachable = True
+                    break
+
+            if reachable:
+                break
+
+        if not reachable:
+            raise CatalogValidationError(
+                f"Location '{location_id}': allowedAcquisitionSources is "
+                f"empty, but the location cannot appear on any map"
+            )
 
 def load_category(
         root: Path,
@@ -1970,6 +2086,8 @@ def validate_catalog(
             map_source,
             random_location_candidates,
         )
+
+    validate_unacquirable_location_map_reachability(catalog)
 
     # Medals
     for medal in catalog["medals"]:

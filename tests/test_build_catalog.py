@@ -16,6 +16,7 @@ from owl_catalog_tools.build_catalog import (
     validate_s3_images,
     validate_version_locale,
     validate_merchants,
+    validate_unacquirable_location_map_reachability,
 )
 
 
@@ -166,6 +167,63 @@ class ValidationHelpersTest(unittest.TestCase):
             "Map 'test'",
             [],
         )
+
+    def test_unacquirable_location_can_be_fixed_on_a_map(self) -> None:
+        validate_unacquirable_location_map_reachability({
+            "locations": [{
+                "templateId": "hidden-location",
+                "type": "PARK",
+                "allowedAcquisitionSources": [],
+            }],
+            "maps": [{
+                "templateId": "test-map",
+                "locationSlots": [{
+                    "slotId": "fixed-slot",
+                    "mode": "FIXED",
+                    "fixedLocationTemplateId": "hidden-location",
+                }],
+            }],
+        })
+
+    def test_unacquirable_location_can_match_random_slot(self) -> None:
+        validate_unacquirable_location_map_reachability({
+            "locations": [{
+                "templateId": "hidden-location",
+                "type": "PARK",
+                "tags": ["forest"],
+                "allowedAcquisitionSources": [],
+            }],
+            "maps": [{
+                "templateId": "test-map",
+                "locationSlots": [{
+                    "slotId": "random-slot",
+                    "mode": "RANDOM",
+                    "allowedTypes": ["PARK"],
+                    "requiredTags": ["forest"],
+                }],
+            }],
+        })
+
+    def test_unacquirable_location_must_appear_on_a_map(self) -> None:
+        with self.assertRaisesRegex(
+                CatalogValidationError,
+                "cannot appear on any map",
+        ):
+            validate_unacquirable_location_map_reachability({
+                "locations": [{
+                    "templateId": "hidden-location",
+                    "type": "PARK",
+                    "allowedAcquisitionSources": [],
+                }],
+                "maps": [{
+                    "templateId": "test-map",
+                    "locationSlots": [{
+                        "slotId": "random-slot",
+                        "mode": "RANDOM",
+                        "allowedTypes": ["CAVE"],
+                    }],
+                }],
+            })
 
     def test_locale_is_normalized(self) -> None:
         self.assertEqual(normalize_locale(" RU "), "ru")
